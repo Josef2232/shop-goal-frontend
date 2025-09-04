@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Omsättningsmål</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background:#0b1020; color:white; }
+    .card { max-width: 720px; margin: 0 auto; background:#121832; padding:20px; border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.3); }
+    .row { display:flex; gap:12px; align-items:center; }
+    .input { padding:10px 12px; border-radius:10px; border:none; outline:none; }
+    .btn { padding:10px 14px; border:none; border-radius:10px; background:#2d6cdf; color:white; cursor:pointer; }
+    .bar-wrap { background:#1b2140; height:24px; border-radius:999px; overflow:hidden; }
+    .bar { background:#4ade80; height:100%; width:0%; transition: width .4s; }
+    .right { position: fixed; right: 16px; bottom: 16px; width: 320px; max-width: calc(100% - 32px); }
+    .note { background:#121832; border-left:4px solid #4ade80; padding:10px 12px; margin-top:8px; border-radius:8px; font-size:14px; }
+    .muted { opacity:.8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Omsättningsmål</h1>
+    <div class="row" style="margin-bottom:10px;">
+      <div>Nuvarande omsättning: <strong id="rev">0</strong> SEK</div>
+      <div style="margin-left:auto;">Mål: <strong id="goalLabel">100 000</strong> SEK</div>
+    </div>
+
+    <div class="bar-wrap"><div id="bar" class="bar"></div></div>
+    <div class="row" style="margin-top:12px;">
+      <input id="goalInput" class="input" type="number" min="1" placeholder="Sätt nytt mål (SEK)" />
+      <button id="saveGoal" class="btn">Spara mål</button>
+    </div>
+    <p class="muted" style="margin-top:8px;">Stapeln fylls på varje gång en order blir betald.</p>
+  </div>
+
+  <div class="right" id="notes"></div>
+
+  <!-- Ljud (lägg en liten fil bredvid index.html, t.ex. ding.mp3) -->
+  <audio id="ding" src="ding.mp3" preload="auto"></audio>
+
+  <!-- Bibliotek -->
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+  <script>
+    // ÄNDRA till din backend-URL:
+    const BACKEND = "https://ditt-projekt.onrender.com";
+
+    const revEl = document.getElementById("rev");
+    const goalLabel = document.getElementById("goalLabel");
+    const barEl = document.getElementById("bar");
+    const notes = document.getElementById("notes");
+    const goalInput = document.getElementById("goalInput");
+    const saveGoal = document.getElementById("saveGoal");
+    const ding = document.getElementById("ding");
+
+    let state = { goal: 100000, totalRevenue: 0, recentOrders: [] };
+
+    function fmt(n){ return (Math.round(n).toLocaleString("sv-SE")); }
+    function updateUI(){
+      revEl.textContent = fmt(state.totalRevenue);
+      goalLabel.textContent = fmt(state.goal);
+      const pct = Math.max(0, Math.min(100, (state.totalRevenue / state.goal) * 100));
+      barEl.style.width = pct + "%";
+
+      notes.innerHTML = "";
+      state.recentOrders.slice(0,5).forEach(o => {
+        const div = document.createElement("div");
+        div.className = "note";
+        div.textContent = `${o.name} handlade ${fmt(o.amount)} ${o.currency}`;
+        notes.appendChild(div);
+      });
+    }
+
+    // Hämta startläge
+    fetch(BACKEND + "/api/state")
+      .then(r => r.json())
+      .then(data => { state = data; updateUI(); });
+
+    // Spara nytt mål
+    saveGoal.onclick = () => {
+      const g = Number(goalInput.value);
+      if(!g || g <= 0) return alert("Skriv in ett positivt tal.");
+      fetch(BACKEND + "/api/goal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: g })
+      }).then(r => r.json()).then(d => {
+        if(d.ok){ state.goal = d.goal; goalInput.value = ""; updateUI(); }
+      });
+    };
+
+    // Live-uppkoppling
+    const socket = io(BACKEND, { transports: ["websocket"] });
+
+    socket.on("goal:update", ({goal}) => { state.goal = goal; updateUI(); });
+
+    socket.on("order:new", (o) => {
+      state.totalRevenue = o.totalRevenue;
+      state.recentOrders = [{ name: o.name, amount: o.amount, currency: o.currency }, ...state.recentOrders].slice(0,10);
+      updateUI();
+
+      // Spela ljud + konfetti
+      ding.currentTime = 0; ding.play();
+      confetti({ particleCount: 120, spread: 70, origin: { y: 0.6 } });
+    });
+  </script>
+</body>
+</html>
